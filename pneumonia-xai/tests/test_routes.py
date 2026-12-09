@@ -148,6 +148,8 @@ def test_public_mode_never_exposes_a_full_case_uid(trained_client, app_module, m
 
 
 def test_method_allow_list_hides_and_refuses_disabled_methods(trained_client, app_module, monkeypatch):
+    monkeypatch.setattr(app_module.get_model()['xai'], 'proba', lambda images: np.array([0.99]))
+    monkeypatch.setattr(app_module, '_qhat_for', lambda *args: None)
     uid = trained_client.post('/api/predict', data={'xray': (_jpeg(), 'm.jpg')},
                               content_type='multipart/form-data').get_json()['uid']
     monkeypatch.setattr(app_module, 'ENABLED_METHODS', {'gradcam'})
@@ -156,7 +158,9 @@ def test_method_allow_list_hides_and_refuses_disabled_methods(trained_client, ap
     assert trained_client.get(f'/explain/{uid}/gradcam').status_code == 200
 
 
-def test_explain_endpoint_serves_each_supported_method(trained_client, app_module):
+def test_explain_endpoint_serves_each_supported_method(trained_client, app_module, monkeypatch):
+    monkeypatch.setattr(app_module.get_model()['xai'], 'proba', lambda images: np.array([0.99]))
+    monkeypatch.setattr(app_module, '_qhat_for', lambda *args: None)
     uid = trained_client.post('/api/predict', data={'xray': (_jpeg(), 'case.jpg')},
                               content_type='multipart/form-data').get_json()['uid']
     # The fast ones only -- occlusion and SHAP are minutes per call by design.
@@ -164,6 +168,17 @@ def test_explain_endpoint_serves_each_supported_method(trained_client, app_modul
         resp = trained_client.get(f'/explain/{uid}/{method}')
         assert resp.status_code == 200, method
         assert resp.get_json()['url'].endswith('.png')
+
+
+def test_normal_result_has_no_pneumonia_overlay(trained_client, app_module, monkeypatch):
+    monkeypatch.setattr(app_module.get_model()['xai'], 'proba', lambda images: np.array([0.001]))
+    result = trained_client.post('/api/predict', data={'xray': (_jpeg(), 'normal.jpg')},
+                                 content_type='multipart/form-data').get_json()
+    assert result['label'] == 'NORMAL'
+    assert result['heatmap_url'] is None
+    assert result['show_pneumonia_map'] is False
+    for method in ('gradcam', 'shap', 'attention'):
+        assert trained_client.get(f"/explain/{result['uid']}/{method}").status_code == 409
 
 
 def test_explain_rejects_unknown_methods_and_uids(trained_client):
@@ -197,3 +212,21 @@ def test_predict_rejects_oversized_uploads(trained_client):
 
 def test_predict_without_a_file_is_a_client_error(trained_client):
     assert trained_client.post('/api/predict').status_code == 400
+
+
+@pytest.mark.parametrize('size', [(480, 240), (240, 480), (320, 320)])
+def test_heatmap_is_registered_to_original_image(app_module, tmp_path, monkeypatch, size):
+    from xai_cxr.explain._common import colorize, resize_to
+    monkeypatch.setattr(app_module, 'UPLOAD_DIR', str(tmp_path))
+    uid = 'b' * 32
+    Image.new('RGB', size).save(tmp_path / f'{uid}_input.jpg')
+    # Off-centre landmark exposes stretching, swapping axes and mirroring.
+    heatmap = np.zeros((20, 20), dtype='float32')
+    heatmap[3:6, 13:16] = 1
+    monkeypatch.setattr(app_module, 'registry_explain', lambda *a, **kw: heatmap)
+    with app_module.app.test_request_context():
+        url = app_module._render_heatmap(None, None, uid, 'gradcam')
+    with Image.open(tmp_path / url.rsplit('/', 1)[1]) as rendered:
+        assert rendered.size == size
+        np.testing.assert_array_equal(np.asarray(rendered), colorize(resize_to(heatmap, size), reverse_palette=True))
+    assert 'reverse_palette_v3' in url  # old overlays must not be reused

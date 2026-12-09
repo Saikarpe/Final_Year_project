@@ -407,7 +407,11 @@ class XAIModel:
         preprocessed = self.preprocess(images_raw)
         tape = tf.GradientTape()
         with tape:
-            conv_outputs, backbone_out = self._grad_base_model(preprocessed)
+            # Watch before the forward pass: frozen intermediate layers otherwise
+            # have no recorded path to the backbone output.
+            if self.last_conv_layer_name != self.backbone.layers[-1].name:
+                tape.watch(preprocessed)
+            conv_outputs, backbone_out = self._grad_base_model(preprocessed, training=False)
             tape.watch(conv_outputs)
             logits = self.head_from_conv(backbone_out)
         return tape, conv_outputs, logits

@@ -34,7 +34,7 @@ from xai_cxr.config import DataConfig, ModelConfig, metrics_path, REPO_ROOT
 from xai_cxr.data import load_image, read_manifest, manifest_patient_ids
 from xai_cxr.models.baseline import XAIModel, describe, load_trained, load_threshold
 from xai_cxr.explain.registry import METHODS, METHOD_INFO, available_methods, explain as registry_explain
-from xai_cxr.explain._common import colorize
+from xai_cxr.explain._common import colorize, resize_to
 from xai_cxr.uncertainty.conformal import prediction_set, LABELS
 from xai_cxr.uncertainty.abstention import should_abstain
 from xai_cxr import auditlog
@@ -193,15 +193,19 @@ def _save_validated_upload(file_storage, uid: str) -> tuple[str, tuple[int, int]
 
 
 def _heatmap_path(uid: str, method: str) -> str:
-    return os.path.join(UPLOAD_DIR, f'{uid}_{method}_heatmap.png')
+    return os.path.join(UPLOAD_DIR, f'{uid}_{method}_reverse_palette_v3_heatmap.png')
 
 
 def _render_heatmap(xai_model, img, uid: str, method: str) -> str:
     out_path = _heatmap_path(uid, method)
     if not os.path.exists(out_path):
         heatmap = registry_explain(method, xai_model, img, img_size=data_cfg.img_size)
-        Image.fromarray(colorize(heatmap)).save(out_path)
-    return url_for('static', filename=f'uploads/{uid}_{method}_heatmap.png')
+        # Undo the model-input stretch before both layers use object-fit: contain.
+        # Resize scalar attribution first, then colorize (avoid RGBA interpolation).
+        with Image.open(os.path.join(UPLOAD_DIR, f'{uid}_input.jpg')) as original:
+            heatmap = resize_to(heatmap, original.size)
+        Image.fromarray(colorize(heatmap, reverse_palette=True)).save(out_path)
+    return url_for('static', filename=f'uploads/{os.path.basename(out_path)}')
 
 
 def _run_case(file_storage) -> dict:
@@ -237,12 +241,15 @@ def _run_case(file_storage) -> dict:
         pred_set = [predicted_label]   # conformal predictor not calibrated yet -- fall back honestly
         abstain = False
 
-    heatmap_url = _render_heatmap(xai_model, img, uid, DEFAULT_METHOD)
+    show_pneumonia_map = predicted_label == 'PNEUMONIA' and not abstain
+    heatmap_url = (_render_heatmap(xai_model, img, uid, DEFAULT_METHOD)
+                   if show_pneumonia_map else None)
 
     auditlog.log_event(
         audit_conn, 'inference', case_uid=uid, input_hash=input_hash, model_hash=state['hash'],
         proba=proba, predicted_label=predicted_label, prediction_set=pred_set, abstained=abstain,
-        alpha=DEFAULT_ALPHA, decision_threshold=threshold, method=DEFAULT_METHOD,
+        alpha=DEFAULT_ALPHA, decision_threshold=threshold,
+        method=DEFAULT_METHOD if show_pneumonia_map else None,
         original_size=list(original_size), low_resolution=low_resolution,
     )
 
@@ -259,6 +266,7 @@ def _run_case(file_storage) -> dict:
         'conformal_calibrated': qhat is not None,
         'img_url': url_for('static', filename=f'uploads/{uid}_input.jpg'),
         'heatmap_url': heatmap_url,
+        'show_pneumonia_map': show_pneumonia_map,
         'default_method': DEFAULT_METHOD,
         'cam_grid': list(xai_model.cam_grid_shape),
         'original_size': list(original_size),
@@ -412,6 +420,10 @@ def explain_endpoint(uid, method):
         return jsonify({'error': 'unknown case uid'}), 404
 
     img = load_image(img_path, data_cfg.img_size)
+    proba = float(state['xai'].proba(img[np.newaxis])[0])
+    qhat = _qhat_for(DEFAULT_ALPHA, _load_metrics())
+    if proba <= state['threshold'] or (qhat is not None and should_abstain(prediction_set(proba, qhat))):
+        return jsonify({'error': 'Pneumonia localization is unavailable for this model result.'}), 409
     url = _render_heatmap(state['xai'], img, uid, method)
 
     auditlog.log_event(audit_conn, 'explanation_viewed', case_uid=uid,

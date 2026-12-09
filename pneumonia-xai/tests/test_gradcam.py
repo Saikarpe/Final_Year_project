@@ -192,3 +192,31 @@ def test_describe_reports_the_live_graph():
     assert len(info['feature_map']) == 3
     assert info['total_params'] > info['trainable_params'] > 0
     assert 'logits' in info['head']
+
+
+def test_frozen_hires_gradients_are_connected_and_logits_match():
+    xai = _build(cam_layer='hires')
+    image = _random_image()[np.newaxis]
+    tape, conv, logits = xai.conv_and_logits_with_tape(image)
+    grads = tape.gradient(logits, conv)
+    assert grads is not None
+    assert np.isfinite(grads.numpy()).all()
+    np.testing.assert_allclose(logits.numpy().reshape(-1), xai.logits(image), atol=1e-5)
+
+
+def test_gradcam_preserves_known_pneumonia_location_even_when_normal():
+    import tensorflow as tf
+
+    class ToyModel:
+        def conv_and_logits_with_tape(self, images):
+            # Left feature supports pneumonia; right feature opposes it.
+            conv = tf.constant([[[[4., 0.], [0., 0.]], [[0., 0.], [0., 8.]]]])
+            tape = tf.GradientTape()
+            with tape:
+                tape.watch(conv)
+                score = tf.reduce_sum(conv[..., 0] - conv[..., 1], axis=(1, 2)) - 10.
+                logits = score[:, None]  # negative: NORMAL, but target stays PNEUMONIA
+            return tape, conv, logits
+
+    result = gradcam_explain(ToyModel(), np.zeros((2, 2, 3)), img_size=(2, 2))
+    np.testing.assert_array_equal(result, [[1., 0.], [0., 0.]])

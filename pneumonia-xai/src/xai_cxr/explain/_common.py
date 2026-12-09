@@ -34,7 +34,7 @@ def as_batch(image: np.ndarray) -> np.ndarray:
     return image
 
 
-def colorize(heatmap: np.ndarray, gamma: float = 0.8) -> np.ndarray:
+def colorize(heatmap: np.ndarray, gamma: float = 0.8, reverse_palette: bool = False) -> np.ndarray:
     """JET-colormapped heatmap as RGBA, for the app to composite client-side
     (instant, no round-trip per opacity-slider move).
 
@@ -50,7 +50,8 @@ def colorize(heatmap: np.ndarray, gamma: float = 0.8) -> np.ndarray:
     visible rather than washing out; the colour channel is untouched, so the
     hue at a given pixel still means exactly what the colour bar says.
     """
-    colored_bgr = cv2.applyColorMap(np.uint8(255 * heatmap), cv2.COLORMAP_JET)
+    palette_values = 1.0 - heatmap if reverse_palette else heatmap
+    colored_bgr = cv2.applyColorMap(np.uint8(255 * np.clip(palette_values, 0.0, 1.0)), cv2.COLORMAP_JET)
     colored_rgb = cv2.cvtColor(colored_bgr, cv2.COLOR_BGR2RGB)
     alpha = np.uint8(255 * np.clip(heatmap, 0.0, 1.0) ** gamma)
     return np.dstack([colored_rgb, alpha])

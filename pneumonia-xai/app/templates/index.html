@@ -146,7 +146,7 @@
 
   .legend{display:flex;align-items:center;gap:9px;margin-top:10px;font-size:11.5px;color:var(--muted)}
   .legend .ramp{height:9px;flex:1;border-radius:999px;border:1px solid var(--line);
-    background:linear-gradient(90deg,#00007f,#0000ff,#00ffff,#7fff7f,#ffff00,#ff0000,#7f0000)}
+    background:linear-gradient(90deg,#7f0000,#ff0000,#ffff00,#7fff7f,#00ffff,#0000ff,#00007f)}
 
   .actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:20px;align-items:center}
   .reasonbox{display:none;margin-top:12px;padding:14px}
@@ -275,7 +275,7 @@
       <div class="dot bad" aria-hidden="true"></div>
       <div class="btxt">
         <h2 class="bad-c">Pneumonia</h2>
-        <p>Radiographic patterns consistent with pneumonia. Clinical correlation required.</p>
+        <p>The model score exceeds the pneumonia decision threshold. Clinical review required.</p>
       </div>
     </div>
     {% else %}
@@ -283,7 +283,7 @@
       <div class="dot good" aria-hidden="true"></div>
       <div class="btxt">
         <h2 class="good-c">Normal</h2>
-        <p>No radiographic evidence of pneumonia found.</p>
+        <p>The model score is below the pneumonia decision threshold.</p>
       </div>
     </div>
     {% endif %}
@@ -380,11 +380,11 @@
     </div>
 
     <div class="viewer-grid">
-      {% for pane, heading, preselect in [('A', 'Method A', true), ('B', 'Method B (comparison)', false)] %}
+      {% for pane, heading, preselect in [('A', 'Method A', show_pneumonia_map), ('B', 'Method B (comparison)', false)] %}
       <div class="card icard">
         <h4>
           <label for="method{{ pane }}">{{ heading }}</label>
-          <select id="method{{ pane }}">
+          <select id="method{{ pane }}" {% if not show_pneumonia_map %}disabled{% endif %}>
             {% if not preselect %}<option value="">None</option>{% endif %}
             {% for name, info in method_info.items() %}
             <option value="{{ name }}" {{ 'selected' if preselect and name == default_method }}>
@@ -410,9 +410,9 @@
           <input type="range" id="opacity{{ pane }}" min="0" max="100" value="45" />
         </div>
         <div class="legend"><span>low</span><span class="ramp" aria-hidden="true"></span><span>high</span></div>
-        <p class="hint" style="margin-top:4px">Overlay opacity tracks attribution, so regions the model
-          ignored stay clear rather than being painted over.</p>
-        <p class="hint" id="notes{{ pane }}">{% if not preselect %}Pick a second method to compare side by side.{% endif %}</p>
+        <p class="hint" style="margin-top:4px">Blue indicates stronger model attribution; overlay opacity
+          tracks attribution. Color reversal changes the display, not the areas the model used.</p>
+        <p class="hint" id="notes{{ pane }}">{% if not show_pneumonia_map %}No pneumonia localization is shown for this model result. These methods explain the pneumonia score even when it is low, which could look like a detected lesion.{% elif not preselect %}Pick a second method to compare side by side.{% endif %}</p>
       </div>
       {% endfor %}
     </div>

@@ -51,7 +51,8 @@ METHOD_INFO = {
     'gradcam': {
         'label': 'Grad-CAM',
         'kind': 'gradient',
-        'notes': 'Fast. The incumbent method; backprops from the pre-activation logit.',
+        'notes': 'Positive contribution to the PNEUMONIA logit, including on NORMAL predictions. '
+                 'Relative model attribution, not a pneumonia boundary or probability map.',
     },
     'gradcam++': {
         'label': 'Grad-CAM++',
